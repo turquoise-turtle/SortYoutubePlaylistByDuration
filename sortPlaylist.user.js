@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sort YouTube Playlist by Duration (API)
 // @namespace    https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
-// @version      4.1.0
+// @version      4.1.1
 // @description  Sorts a playlist you own (including Watch Later) by video length through YouTube's own playlist API, without simulated drag and drop.
 // @author       turquoise-turtle (based on KohGeek's original)
 // @homepageURL  https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
@@ -525,6 +525,13 @@
         const row = Array.from(document.querySelectorAll(".ytFlexibleActionsViewModelActionRow")).find(isVisible);
         if (row) {
             return row.closest("yt-flexible-actions-view-model") || row;
+        }
+        // Narrow windows (about 1024 px and below, seen December 2026) render the header without
+        // action rows: Play all sits straight in the button group, and the wide layout's copy with
+        // its row stays in the page, hidden.
+        const narrow = Array.from(document.querySelectorAll("yt-page-header-view-model yt-flexible-actions-view-model")).find(isVisible);
+        if (narrow) {
+            return narrow;
         }
         // Older playlist layout, still served to some accounts.
         const old = Array.from(document.querySelectorAll("ytd-playlist-header-renderer #actions, ytd-playlist-sidebar-primary-info-renderer #menu")).find(isVisible);
