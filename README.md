@@ -13,13 +13,16 @@ If you have KohGeek's original installed, turn it off.
 
 ## Using it
 
-On any `youtube.com/playlist?list=...` page, including Watch Later (`list=WL`), a **Sort by duration** block appears on the playlist card, under **Play all**. It has **Shortest first**, **Longest first**, **Total length** and **Testing mode**. **Stop** appears while a sort is running. If YouTube changes the card so the block cannot be placed there, it appears at the bottom right instead.
+On any `youtube.com/playlist?list=...` page, including Watch Later (`list=WL`), a **Sort by duration** block appears on the playlist card, under **Play all**. It has **Shortest first**, **Longest first**, **Total length**, **Export order** and **Testing mode**. **Stop** appears while a sort is running. If YouTube changes the card so the block cannot be placed there, it appears at the bottom right instead.
 
 - **Total length** reads the playlist and reports how many videos it has and their combined length, for example "1,431 videos, 267 h 20 min in total". Live, upcoming and unavailable videos have no duration, so they are counted but not timed. It changes nothing, so it also works on playlists you do not own and while signed out.
+- **Export order** saves the playlist's current order to a file in your downloads, such as `watch-later-order-2026-12-17-2130.json`. It changes nothing.
 - **Testing mode** reads the playlist and reports how many moves the sort would need, making no changes. The planned moves are logged to the browser console.
 - After a real sort, use **Reload to see the new order**. The page does not redraw itself.
 
-The sort replaces the playlist's saved order and keeps no backup.
+A real sort replaces the playlist's saved order, and YouTube keeps no history of it. So before its first move, the sort saves the current order to your downloads in the same way as **Export order**, and its final status line names the file. Testing mode, and a playlist that is already sorted, save nothing.
+
+The file is JSON. It lists every video in its position, with its title, video id, playlist item id (`setVideoId`) and length in seconds. It shows your playlist's contents, so keep it to yourself. The script has no restore button yet: the file is a record to put the order back by hand or with a future restore.
 
 ## How it works
 

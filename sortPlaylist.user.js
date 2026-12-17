@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sort YouTube Playlist by Duration (API)
 // @namespace    https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
-// @version      4.1.1
+// @version      4.2.0
 // @description  Sorts a playlist you own (including Watch Later) by video length through YouTube's own playlist API, without simulated drag and drop.
 // @author       turquoise-turtle (based on KohGeek's original)
 // @homepageURL  https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
@@ -174,15 +174,18 @@
         return found;
     };
 
+    // Titles are only used in the exported backup, so a missing one is left blank.
     const toItem = (entry) => {
         if (entry.playlistVideoRenderer && entry.playlistVideoRenderer.videoId) {
             const r = entry.playlistVideoRenderer;
             const seconds = Number.parseInt(r.lengthSeconds, 10);
-            return { videoId: r.videoId, setVideoId: r.setVideoId || null, seconds: Number.isFinite(seconds) ? seconds : null };
+            const title = r.title?.simpleText || (r.title?.runs || []).map((run) => run.text).join("");
+            return { videoId: r.videoId, setVideoId: r.setVideoId || null, seconds: Number.isFinite(seconds) ? seconds : null, title };
         }
         if (entry.lockupViewModel && entry.lockupViewModel.contentType === "LOCKUP_CONTENT_TYPE_VIDEO") {
             const l = entry.lockupViewModel;
-            return { videoId: l.contentId, setVideoId: findKey(l, "setVideoId") || null, seconds: lockupDuration(l) };
+            const title = l.metadata?.lockupMetadataViewModel?.title?.content || "";
+            return { videoId: l.contentId, setVideoId: findKey(l, "setVideoId") || null, seconds: lockupDuration(l), title };
         }
         return null;
     };
@@ -365,46 +368,101 @@
         setStatus(lengthSummary(items));
     };
 
+    // A sort replaces the saved order and YouTube keeps no history of it, so the order is saved
+    // to a file the browser downloads. It holds titles and ids, so it stays on this computer.
+    const saveBackup = (listId, items) => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const stamp = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes());
+        const name = (listId === "WL" ? "watch-later" : "playlist-" + listId) + "-order-" + stamp + ".json";
+        const backup = {
+            format: "yt-duration-sort-order",
+            formatVersion: 1,
+            playlistId: listId,
+            playlistTitle: document.title.replace(/ - YouTube$/, ""),
+            savedAt: now.toISOString(),
+            count: items.length,
+            items: items.map((item, index) => ({
+                position: index + 1,
+                title: item.title,
+                videoId: item.videoId,
+                setVideoId: item.setVideoId,
+                seconds: item.seconds
+            }))
+        };
+        const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 1)], { type: "application/json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        return name;
+    };
+
+    // Read-only, like the total.
+    const runExport = async () => {
+        const listId = currentListId();
+        setStatus("Reading playlist...");
+        const items = await fetchPlaylist(listId);
+        if (!items.length) {
+            throw new Error("Playlist is empty or could not be read.");
+        }
+        setStatus("Saved the order of " + items.length.toLocaleString() + " videos as " + saveBackup(listId, items) + " in your downloads.");
+    };
+
     const runSort = async (mode, testingMode) => {
         const listId = currentListId();
         const prefix = testingMode ? "[TESTING] " : "";
         let totalMoves = 0;
+        let backupName = null;
+        const backupNote = () => (backupName ? " The order before sorting was saved as " + backupName + "." : "");
 
-        for (let pass = 1; pass <= MAX_PASSES; pass++) {
-            setStatus(prefix + "Reading playlist...");
-            const items = await fetchPlaylist(listId);
-            if (!items.length) {
-                throw new Error("Playlist is empty or could not be read.");
-            }
-            const unknown = items.filter((item) => item.seconds === null).length;
-            const target = targetOrder(items, mode);
-            if (sameOrder(items, target)) {
-                const note = unknown ? " (" + unknown + " without a duration placed last)" : "";
-                setStatus(prefix + (totalMoves ? "Sorted " + items.length + " videos with " + totalMoves + " moves" : "Already sorted: " + items.length + " videos") + note + ".", totalMoves > 0 && !testingMode);
-                return;
-            }
-            const missing = items.filter((item) => !item.setVideoId).length;
-            if (missing) {
-                throw new Error(missing + " of " + items.length + " videos have no playlist item id. You can only sort playlists you own, while signed in.");
-            }
-            const actions = planMoves(items, target);
-            if (testingMode) {
-                setStatus(prefix + "Would move " + actions.length + " of " + items.length + " videos in " + Math.ceil(actions.length / BATCH_SIZE) + " requests" + (unknown ? "; " + unknown + " without a duration would go last" : "") + ". Nothing was changed.");
-                console.info("[YT duration sort] [TESTING] planned moves", actions);
-                return;
-            }
-            for (let i = 0; i < actions.length; i += BATCH_SIZE) {
-                if (stopRequested) {
-                    throw new Error("Stopped after " + totalMoves + " moves. Run again to finish.");
+        try {
+            for (let pass = 1; pass <= MAX_PASSES; pass++) {
+                setStatus(prefix + "Reading playlist...");
+                const items = await fetchPlaylist(listId);
+                if (!items.length) {
+                    throw new Error("Playlist is empty or could not be read.");
                 }
-                const chunk = actions.slice(i, i + BATCH_SIZE);
-                await sendBatch(listId, chunk);
-                totalMoves += chunk.length;
-                setStatus("Pass " + pass + ": moved " + (i + chunk.length) + " / " + actions.length);
-                await sleep(BATCH_PAUSE_MS);
+                const unknown = items.filter((item) => item.seconds === null).length;
+                const target = targetOrder(items, mode);
+                if (sameOrder(items, target)) {
+                    const note = unknown ? " (" + unknown + " without a duration placed last)" : "";
+                    setStatus(prefix + (totalMoves ? "Sorted " + items.length + " videos with " + totalMoves + " moves" : "Already sorted: " + items.length + " videos") + note + "." + backupNote(), totalMoves > 0 && !testingMode);
+                    return;
+                }
+                const missing = items.filter((item) => !item.setVideoId).length;
+                if (missing) {
+                    throw new Error(missing + " of " + items.length + " videos have no playlist item id. You can only sort playlists you own, while signed in.");
+                }
+                const actions = planMoves(items, target);
+                if (testingMode) {
+                    setStatus(prefix + "Would move " + actions.length + " of " + items.length + " videos in " + Math.ceil(actions.length / BATCH_SIZE) + " requests" + (unknown ? "; " + unknown + " without a duration would go last" : "") + ". Nothing was changed.");
+                    console.info("[YT duration sort] [TESTING] planned moves", actions);
+                    return;
+                }
+                // Only before the first move: later passes start from an order this sort changed.
+                if (!backupName) {
+                    backupName = saveBackup(listId, items);
+                }
+                for (let i = 0; i < actions.length; i += BATCH_SIZE) {
+                    if (stopRequested) {
+                        throw new Error("Stopped after " + totalMoves + " moves. Run again to finish.");
+                    }
+                    const chunk = actions.slice(i, i + BATCH_SIZE);
+                    await sendBatch(listId, chunk);
+                    totalMoves += chunk.length;
+                    setStatus("Pass " + pass + ": moved " + (i + chunk.length) + " / " + actions.length);
+                    await sleep(BATCH_PAUSE_MS);
+                }
             }
+        } catch (e) {
+            e.message += backupNote();
+            throw e;
         }
-        throw new Error("Playlist still not in order after " + MAX_PASSES + " passes (" + totalMoves + " moves sent). It may be changing while sorting.");
+        throw new Error("Playlist still not in order after " + MAX_PASSES + " passes (" + totalMoves + " moves sent). It may be changing while sorting." + backupNote());
     };
 
     // Styled to match the translucent pill buttons on the playlist header card rather than by
@@ -488,6 +546,9 @@
         const total = button("Total length", "sort", () => start(runTotal));
         total.title = "Read the playlist and add up its video lengths, without changing anything.";
         row.appendChild(total);
+        const exportOrder = button("Export order", "sort", () => start(runExport));
+        exportOrder.title = "Save the playlist's current order to a file. A real sort also saves one before its first move.";
+        row.appendChild(exportOrder);
         const stop = button("Stop", "stop", () => {
             stopRequested = true;
             setStatus("Stopping after the current request...");
