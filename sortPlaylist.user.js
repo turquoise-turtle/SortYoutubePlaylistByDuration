@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Sort YouTube Playlist by Duration (API)
 // @namespace    https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
-// @version      4.0.0
+// @version      4.1.0
 // @description  Sorts a playlist you own (including Watch Later) by video length through YouTube's own playlist API, without simulated drag and drop.
 // @author       turquoise-turtle (based on KohGeek's original)
 // @homepageURL  https://github.com/turquoise-turtle/SortYoutubePlaylistByDuration
@@ -230,12 +230,12 @@
                 throw new Error("Stopped.");
             }
             if (pages >= MAX_PAGES) {
-                throw new Error("Playlist has more than " + MAX_PAGES * 100 + " videos; refusing to sort a partial list.");
+                throw new Error("Playlist has more than " + MAX_PAGES * 100 + " videos; stopping rather than work from a partial list.");
             }
             const previous = token;
             token = harvest(await api("browse", { continuation: token }), items);
             if (token === previous) {
-                throw new Error("YouTube returned the same page twice; refusing to sort a partial list.");
+                throw new Error("YouTube returned the same page twice; stopping rather than work from a partial list.");
             }
             pages++;
             setStatus("Reading playlist... " + items.length + " videos");
@@ -325,7 +325,7 @@
         throw lastError;
     };
 
-    const runSort = async (mode, testingMode) => {
+    const currentListId = () => {
         const listId = new URLSearchParams(location.search).get("list");
         if (!listId) {
             throw new Error("No playlist id in the address.");
@@ -333,6 +333,40 @@
         if (!cfg("INNERTUBE_CONTEXT")) {
             throw new Error("YouTube page configuration not found. Reload the page and try again.");
         }
+        return listId;
+    };
+
+    const formatLength = (seconds) => {
+        if (seconds < 60) {
+            return seconds + " s";
+        }
+        const minutes = Math.round(seconds / 60);
+        const hours = Math.floor(minutes / 60);
+        return (hours ? hours.toLocaleString() + " h " : "") + (minutes % 60) + " min";
+    };
+
+    // Live, upcoming and unavailable videos have no duration, so they are counted but not timed.
+    const lengthSummary = (items) => {
+        const timed = items.filter((item) => item.seconds !== null);
+        const total = timed.reduce((sum, item) => sum + item.seconds, 0);
+        const unknown = items.length - timed.length;
+        return items.length.toLocaleString() + (items.length === 1 ? " video, " : " videos, ") + formatLength(total) + " in total"
+            + (unknown ? " (" + unknown.toLocaleString() + " without a duration not counted)" : "") + ".";
+    };
+
+    // Read-only, so it also works on playlists the user does not own and while signed out.
+    const runTotal = async () => {
+        const listId = currentListId();
+        setStatus("Reading playlist...");
+        const items = await fetchPlaylist(listId);
+        if (!items.length) {
+            throw new Error("Playlist is empty or could not be read.");
+        }
+        setStatus(lengthSummary(items));
+    };
+
+    const runSort = async (mode, testingMode) => {
+        const listId = currentListId();
         const prefix = testingMode ? "[TESTING] " : "";
         let totalMoves = 0;
 
@@ -418,7 +452,7 @@
         return element;
     };
 
-    const start = async (mode) => {
+    const start = async (task) => {
         if (busy) {
             return;
         }
@@ -426,7 +460,7 @@
         stopRequested = false;
         const testingMode = panel.querySelector("[data-role=testing]").checked;
         try {
-            await runSort(mode, testingMode);
+            await task(testingMode);
         } catch (e) {
             setStatus("Error: " + e.message);
             console.error("[YT duration sort]", e);
@@ -449,8 +483,11 @@
         label.className = "ytds-label";
         label.textContent = "Sort by duration";
         row.appendChild(label);
-        row.appendChild(button("Shortest first", "sort", () => start("asc")));
-        row.appendChild(button("Longest first", "sort", () => start("desc")));
+        row.appendChild(button("Shortest first", "sort", () => start((testingMode) => runSort("asc", testingMode))));
+        row.appendChild(button("Longest first", "sort", () => start((testingMode) => runSort("desc", testingMode))));
+        const total = button("Total length", "sort", () => start(runTotal));
+        total.title = "Read the playlist and add up its video lengths, without changing anything.";
+        row.appendChild(total);
         const stop = button("Stop", "stop", () => {
             stopRequested = true;
             setStatus("Stopping after the current request...");

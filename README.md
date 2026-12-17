@@ -13,8 +13,9 @@ If you have KohGeek's original installed, turn it off.
 
 ## Using it
 
-On any `youtube.com/playlist?list=...` page, including Watch Later (`list=WL`), a **Sort by duration** block appears on the playlist card, under **Play all**. It has **Shortest first**, **Longest first** and **Testing mode**. **Stop** appears while a sort is running. If YouTube changes the card so the block cannot be placed there, it appears at the bottom right instead.
+On any `youtube.com/playlist?list=...` page, including Watch Later (`list=WL`), a **Sort by duration** block appears on the playlist card, under **Play all**. It has **Shortest first**, **Longest first**, **Total length** and **Testing mode**. **Stop** appears while a sort is running. If YouTube changes the card so the block cannot be placed there, it appears at the bottom right instead.
 
+- **Total length** reads the playlist and reports how many videos it has and their combined length, for example "1,431 videos, 267 h 20 min in total". Live, upcoming and unavailable videos have no duration, so they are counted but not timed. It changes nothing, so it also works on playlists you do not own and while signed out.
 - **Testing mode** reads the playlist and reports how many moves the sort would need, making no changes. The planned moves are logged to the browser console.
 - After a real sort, use **Reload to see the new order**. The page does not redraw itself.
 
